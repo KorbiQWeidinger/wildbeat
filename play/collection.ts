@@ -44,7 +44,7 @@ const Collection = (() => {
     const [seed, some] = crypto.getRandomValues(new Uint32Array(2)), n = Beast.of(STARTERS[some % STARTERS.length], seed); remember(n); return n;
   };
   // What each of the two has, written down: offline, online. Empty as long as nothing has happened there.
-  const saved = (): number[] => { if (real) try { const n: unknown = JSON.parse(Saved.get(ALONE) ?? '[]'); if (Array.isArray(n) && n.every(v => typeof v === 'number')) return n; } catch { /* Damaged: he begins again. */ } return []; };
+  const saved = (): number[] => { if (real) try { const n: unknown = JSON.parse(Saved.get(ALONE) || '[]'); if (Array.isArray(n) && n.every(v => typeof v === 'number')) return n; } catch { /* Damaged: he begins again. */ } return []; };
   const own = first(), notes = [saved(), [] as number[]]; let side = 0, sealed = false, turning = { from() {}, to() {}, owed() {} }, carried: { number: number; first: number[] | null; note: number[] } | null = null;
   /** The one worn in a note. Before form 5 all were of the first family. */
   const wornIn = (n: number[]) => { const who = n[0] >= 5 ? Beast.of(n[3], n[1]) : n[1]; return beast(who) ? who : -1; };
@@ -62,16 +62,18 @@ const Collection = (() => {
     const n = lent<Float64Array, number>(m, 0, at => m.play_kept_note(id, at, 0));
     return lent<Float64Array, number[]>(m, n * 8, at => { m.play_kept_note(id, at, n); return Array.from(new Float64Array(m.memory.buffer, at, n)); });
   };
-  const opened = (m: PlayModule, note: number[]) => lent<Float64Array, bigint>(m, note.length * 8, at => { new Float64Array(m.memory.buffer, at, note.length).set(note); return m.play_kept_open(at, note.length, Beast.species(worn), Beast.seed(worn)); });
+  const opened = (m: PlayModule, note: number[], who = worn) => lent<Float64Array, bigint>(m, note.length * 8, at => { new Float64Array(m.memory.buffer, at, note.length).set(note); return m.play_kept_open(at, note.length, Beast.species(who), Beast.seed(who)); });
   /** A note as it is written today. The page before may have had an older way. */
   const today = (m: PlayModule, note: number[]) => { const id = opened(m, note); if (!id) return note; const n = written(m, id); m.play_kept_close(id); return n; };
   const read = (m: PlayModule) => {
-    const note = notes[side] = written(m, id);
+    const note = written(m, id); if (side || !sealed) notes[side] = note;
     worn = wornIn(note); list = []; for (let i = 6 + 8 * note[4]; i + 2 < note.length; i += 3) list.push(Beast.of(note[i], note[i + 1]));
     const s = lent<Float32Array, number[]>(m, STATE * 4, at => { m.play_kept_state(id, form, at, STATE); return Array.from(new Float32Array(m.memory.buffer, at, STATE)); });
     state = { level: s[0], experience: s[1], needed: s[2], points: s[3], now: s.slice(4, 10), values: s.slice(10, 16), ends: s.slice(16, 22) };
   };
-  const keep = () => { read(m!); if (!side && real && !sealed) try { Saved.set(ALONE, JSON.stringify(notes[0])); } catch { /* For this visit only. */ } for (const f of listeners) f(); };
+  /** While he reads what another window has written, he writes nothing, or the two would undo each other. */
+  let quiet = false;
+  const keep = () => { read(m!); if (!side && real && !sealed && !quiet) try { Saved.set(ALONE, JSON.stringify(notes[0])); } catch { /* For this visit only. */ } for (const f of listeners) f(); };
   const begin = (module: PlayModule) => {
     const old = id, note = notes[side];
     // Written by a later version of the game: it stays as it is, and what happens here now is not kept.
@@ -138,6 +140,21 @@ const Collection = (() => {
     get trial() { return trial > 0; },
     /** 0 offline, 1 online. */
     get side() { return side; }, settle,
+    /** What he has in the campaign, empty while nothing has happened there, and the same from another device, see campaign.ts. */
+    get alone() { const n = notes[0]; if (!m || !n.length) return [...n]; const id = opened(m, [], Math.max(0, wornIn(n))), plain = JSON.stringify(written(m, id)); m.play_kept_close(id); return JSON.stringify(n) === plain ? [] : [...n]; }, get met() { return [...met]; },
+    adopt(note: number[]) {
+      if (!side) turning.from(); let fits = true; notes[0] = [...note]; if (real && !quiet) try { Saved.set(ALONE, JSON.stringify(note)); } catch { fits = false; }
+      if (!side) { worn = wears(); remember(worn); turning.to(); if (m) begin(m); } return fits;
+    },
+    /** Another window of this browser has gone on with it. */
+    reread() { quiet = true; try { this.adopt(saved()); } finally { quiet = false; } },
+    /** It comes from a later version of the game. */
+    get later() { const note = notes[0]; return !m || lent<Float64Array, boolean>(m, note.length * 8, at => { new Float64Array(m!.memory.buffer, at, note.length).set(note); return m!.play_kept_newer(at, note.length) === 1; }); }, ALONE,
+    clear() { notes[0] = []; Saved.set(ALONE, ''); },
+    /** The highest level in a note, and how many creatures. */
+    about(note: number[]) {
+      const id = m ? opened(m, note) : 0n; if (!m || !id) return { level: 1, creatures: 1 }; const n = written(m, id); let level = 1; for (let s = 0; s < 10; s++) level = Math.max(level, m.play_kept_level(id, s)); m.play_kept_close(id); return { level, creatures: Math.floor((n.length - 6 - 8 * n[4]) / 3) };
+    },
     /** Another player goes on here, or somebody new, who begins as any of the starters. */
     forget(anew: boolean) { Saved.set(OWED, ''); if (anew) Saved.set(FIRST, ''); Forms.forget(); },
   };

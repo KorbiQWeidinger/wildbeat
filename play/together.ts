@@ -378,14 +378,16 @@ var Together = (() => {
 // log out. It opens from the home screen and from the settings. Whoever plays with others for the first time is shown the words
 // before that and asked to keep them.
 const Account = (() => {
-  const KEEP = 'wildbeat.words', box = document.getElementById('account') as HTMLDialogElement, door = document.getElementById('profile') as HTMLButtonElement, held = !WILD || location.hash === '#hold';
+  const KEEP = 'wildbeat.words', CHOICE = 'Which campaign?', box = document.getElementById('account') as HTMLDialogElement, door = document.getElementById('profile') as HTMLButtonElement, held = !WILD || location.hash === '#hold';
   const known = () => { try { Saved.set(KEEP, '1'); } catch { /* Asked again next time. */ } };
   const asked = () => { try { return Saved.get(KEEP) === '1'; } catch { return false; } };
   let glide: Glide | null = null;
   const say = (kind: string, text: string, look = '') => { const e = document.createElement(kind); e.textContent = text; e.className = look; return e; };
   const acts = (...all: HTMLElement[]) => { const d = document.createElement('div'); d.className = 'acts'; d.append(...all); return d; };
   const button = (text: string, go: (b: HTMLButtonElement) => void, look = 'act glass') => { const b = Look.button(look, '', () => go(b)); b.textContent = text; return b; };
-  const show = (title: string, first: HTMLElement, ...all: HTMLElement[]) => { box.setAttribute('aria-label', title); box.replaceChildren(say('h2', title), ...all); if (!box.open) box.showModal(); first.focus({ preventScroll: true }); (glide ??= Look.glide(box, true)).to(first, true); };
+  /** A question that has to be answered: it comes back when the box is closed, and nothing else takes its place. */
+  let question: (() => void) | null = null; box.addEventListener('close', () => { unsaved = false; question?.(); });
+  const show = (title: string, first: HTMLElement, ...all: HTMLElement[]) => { if (question && title !== CHOICE) return; box.setAttribute('aria-label', title); box.replaceChildren(say('h2', title), ...all); if (!box.open) box.showModal(); first.focus({ preventScroll: true }); (glide ??= Look.glide(box, true)).to(first, true); };
   const copy = (words: string[]) => button('Copy', b => { void navigator.clipboard.writeText(words.join(' ')).then(() => { b.textContent = 'Copied'; }, () => {}); });
   const first = async (then: () => void) => {
     const words = await Player.words(), done = button('I stored them', () => { known(); box.close(); void navigator.storage?.persist?.().catch(() => {}); then(); });
@@ -396,13 +398,16 @@ const Account = (() => {
     const text = document.createElement('textarea'); text.className = 'code'; text.rows = 3; text.placeholder = 'Your twelve words'; text.setAttribute('aria-label', 'Your twelve words'); text.autocapitalize = 'off'; text.setAttribute('autocorrect', 'off'); text.setAttribute('autocomplete', 'off'); text.spellcheck = false;
     // One stray tap must not cost him what he has here.
     let sure = !Chain.any; const NAME = 'Log in', wrong = (b: HTMLElement) => { b.textContent = 'These words are wrong'; };
-    const use = button(NAME, b => { void Twelve.read(text.value).then(bits => { if (!bits) wrong(b); else if (!sure) { sure = true; b.textContent = 'Leave this account?'; } else Chain.become(bits); }, () => wrong(b)); });
+    const use = button(NAME, b => { void Twelve.read(text.value).then(bits => { if (!bits) wrong(b); else if (!sure) { sure = true; b.textContent = 'Leave this account?'; } else void goes(b, bits); }, () => wrong(b)); });
     text.addEventListener('input', () => { sure = !Chain.any; use.textContent = NAME; });
     show('Log in', text, text, acts(button('Back', back), use));
   };
+  /** The campaign stays with the account it was played with. Who never saw the words of this one takes it along. */
+  let unsaved = false;
+  const goes = async (b: HTMLElement, bits: Uint8Array | null) => { b.textContent = 'One moment'; if (await Campaign.leaves(!!bits && !asked(), unsaved)) { Chain.become(bits); return; } unsaved = true; b.textContent = 'Campaign not saved. Leave anyway?'; };
   const logout = async () => {
     const words = await Player.words(), stay = button('Back', () => { void open(); });
-    show('Log out?', stay, say('p', 'Only your twelve words bring you back. Nobody can give them to you again.', 'small'), say('p', words.join(' '), 'glass words'), acts(copy(words)), acts(stay, button('Log out', () => Chain.become(null))));
+    show('Log out?', stay, say('p', 'Only your twelve words bring you back. Nobody can give them to you again.', 'small'), say('p', words.join(' '), 'glass words'), acts(copy(words)), acts(stay, button('Log out', b => { void goes(b, null); })));
   };
   const open = async () => {
     const words = await Player.words(), c = copy(words), name = document.createElement('input'); name.className = 'code'; name.placeholder = 'Your name'; name.setAttribute('aria-label', 'Your name'); name.value = Player.name; name.maxLength = 16; name.setAttribute('autocorrect', 'off'); name.autocomplete = 'off'; name.spellcheck = false;
@@ -427,13 +432,19 @@ const Account = (() => {
   box.addEventListener('keydown', e => { const w = Look.way(e); if (!w) return; e.preventDefault(); glide?.step(...w); });
   Menu.add({ key: 'profile', name: 'Profile', under: 'settings', go() { void open(); }, build() {} });
   return {
-    room,
+    room, named,
+    /** The campaign went on on two devices, and only one of them can be kept. */
+    choose(here: { level: number; creatures: number }, there: typeof here, then: (mine: boolean) => void) {
+      const one = (name: string, c: typeof here, mine: boolean) => { const b = Look.button('row glass', '<span><b></b><i></i></span>', () => { question = null; box.removeEventListener('cancel', stay); box.close(); then(mine); }); b.querySelector('b')!.textContent = name; b.querySelector('i')!.textContent = `Level ${c.level}, ${c.creatures} ${c.creatures === 1 ? 'creature' : 'creatures'}`; return b; };
+      const stay = (e: Event) => e.preventDefault(), other = one('Other device', there, false); box.addEventListener('cancel', stay);
+      const device = one('This device', here, true); question = () => show(CHOICE, other, say('p', 'Your campaign went on on two devices. The one you choose is kept.', 'small'), other, device); question();
+    },
     /** Does it at once if he has been asked before, else as soon as he has stored his words. */
     first(then: () => void) { if (held || asked()) then(); else void first(then); },
     /** He has them: he has just typed them in. Or he has not seen those of this account yet. */
     known(yes: boolean) { if (yes) known(); else Saved.set(KEEP, ''); },
     /** The box is open, and what a controller presses goes there. */
-    pad(pressed: Set<string>) { if (!box.open) return false; for (const k of pressed) if (Look.WAYS[k]) glide?.step(...Look.WAYS[k]); else if (k === 'do') glide?.press(); else if (k === 'back') box.close(); return true; },
+    pad(pressed: Set<string>) { if (!box.open) return false; for (const k of pressed) if (Look.WAYS[k]) glide?.step(...Look.WAYS[k]); else if (k === 'do') glide?.press(); else if (k === 'back' && box.dispatchEvent(new Event('cancel', { cancelable: true }))) box.close(); return true; },
   };
 })();
 

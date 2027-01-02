@@ -1,6 +1,7 @@
 // The helper: a small program that is always online, on Cloudflare. It keeps everybody's newest stone, so that twelve words
 // bring an account back when nobody else is there; it signs new stones as one more witness while few are online; it knows
-// where an account came in last; and it is a door at which players find each other. It is no game server: everybody plays
+// where an account came in last; it is a door at which players find each other; and it keeps everybody's campaign, sealed so that
+// it can't read it, for his other devices (play/campaign.ts). It is no game server: everybody plays
 // on without it, as if it were a player who is not there. docs/together.md says when a page asks it.
 //
 // There is one of these objects for the live game and one for each preview. What a step may contain is asked of the game's
@@ -18,6 +19,9 @@ const HELLO = 1, LOGIN = 2, STONE = 3, GONE = 4, KEEP = 5, VOUCH = 13;
 const KEY = 32, SIGN = 64, MARK = 16, HEAD = 1 + KEY + 8 + MARK + 2, MOST = 7800, CLOCK = 600;
 /** The longest message, the least seconds between two of one page that cost work, and how many may wait. */
 const LONGEST = 16384, PAUSE = 2, BURST = 6;
+/** A campaign: what is asked, and how long the sealed copy may be. So many new ones a day may come
+ *  from one address, so many are kept in all, and so many seconds lie between two of one account. */
+const LOAD = 1, SAVE = 2, FRONT = 1 + KEY + 4 + 4, COPY = 32768, NEW = 30, ALL = 100000, DAY = 86400, GAP = 2;
 /** Where players look for each other. Every address of the game begins with this. */
 const TOPIC = /^q7hx2\/[\w/-]{1,60}$/;
 
@@ -26,6 +30,8 @@ const equal = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.len
 const join = (...all: ArrayLike<number>[]): Bytes => { const out = new Uint8Array(all.reduce((n, a) => n + a.length, 0)); let at = 0; for (const a of all) { out.set(a, at); at += a.length; } return out; };
 const said = (what: string, ...all: ArrayLike<number>[]) => join(label.encode(`wildbeat ${what} `), ...all);
 const signed = async (key: Bytes, what: Bytes, by: Bytes) => { try { return await crypto.subtle.verify(ED, await crypto.subtle.importKey('raw', key, ED, false, ['verify']), by, what); } catch { return false; } };
+/** The first four parts of a long address, whose zeros may be left out. */
+const four = (ip: string) => { const [front, back] = ip.split('::'), a = front.split(':'); if (back !== undefined) while (a.length < 4) a.push('0'); return a.slice(0, 4).map(v => v || '0').join(':'); };
 const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
 
 type Stone = { key: Bytes; number: number; time: number; before: Bytes; note: number[]; whole: Bytes; body: number; by: { key: Bytes; sign: Bytes }[] };
@@ -71,6 +77,8 @@ export class World extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS players (key BLOB PRIMARY KEY, turn INTEGER NOT NULL, number INTEGER NOT NULL, whole BLOB) WITHOUT ROWID');
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS campaigns (world TEXT, key BLOB, rev INTEGER NOT NULL, copy BLOB NOT NULL, PRIMARY KEY (world, key))');
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS news (address TEXT PRIMARY KEY, day INTEGER NOT NULL, many INTEGER NOT NULL) WITHOUT ROWID');
     // Its own key is made here on the first day and never leaves.
     this.me = ctx.blockConcurrencyWhile(async () => {
       let kept = await ctx.storage.get<{ open: Bytes; secret: Bytes }>('me');
@@ -84,11 +92,34 @@ export class World extends DurableObject<Env> {
   row(key: Bytes) { return this.ctx.storage.sql.exec<Row>('SELECT turn, number, whole FROM players WHERE key = ?', key).toArray()[0] as Row | undefined; }
   known(key: Bytes) { const w = this.row(key)?.whole; return w ? open(new Uint8Array(w)) : null; }
 
-  override fetch(request: Request) {
+  override async fetch(request: Request) {
+    if (request.method === 'POST') return this.campaign(request);
     const [here, there] = Object.values(new WebSocketPair()), door = request.headers.get('Sec-WebSocket-Protocol') === 'mqtt', who: Who = door ? { door: [] } : { hello: [...crypto.getRandomValues(new Uint8Array(16))] };
     this.ctx.acceptWebSocket(there); there.serializeAttachment(who); if (who.hello) there.send(join([HELLO], who.hello));
     return new Response(null, { status: 101, webSocket: here, headers: door ? { 'Sec-WebSocket-Protocol': 'mqtt' } : {} });
   }
+  /** When each account saved last. */
+  saves = new Map<string, number>();
+  /** Somebody asks for his campaign, or gives a new copy that builds on number `rev`: kind, key, time, `rev`, the copy, his
+   *  signature. The answer is what is here then: 1 if it is the one he gave, its number, and the copy if it is another one. */
+  async campaign(request: Request) {
+    const no = (status: number) => new Response(null, { status }); if (Number(request.headers.get('Content-Length') ?? 0) > FRONT + COPY + SIGN) return no(413);
+    const b = new Uint8Array(await request.arrayBuffer()), end = b.length - SIGN; if (end < FRONT || end > FRONT + COPY) return no(400);
+    const sql = this.ctx.storage.sql, world = new URL(request.url).pathname.split('/')[1], look = new DataView(b.buffer), key = b.slice(1, 1 + KEY), rev = look.getUint32(5 + KEY, true); if (Math.abs(look.getUint32(1 + KEY, true) - now()) > CLOCK || !await signed(key, said('campaign', b.subarray(0, end)), b.slice(end))) return no(403);
+    const had = sql.exec<{ rev: number; copy: ArrayBuffer }>('SELECT rev, copy FROM campaigns WHERE world = ? AND key = ?', world, key).toArray()[0], answer = (same: number, n: number, copy: Bytes) => new Response(join([same], u32(n), copy));
+    if (b[0] === SAVE && end > FRONT && rev === (had?.rev ?? 0)) {
+      const name = key.join(), t = now(); if (t - (this.saves.get(name) ?? 0) < GAP) return no(429); if (this.saves.size > 5000) this.saves.clear();
+      if (!had) {
+        // A home with the newer kind of address has as many as it likes, and all begin with the same four parts. They are forgotten on the next day.
+        const ip = request.headers.get('CF-Connecting-IP') ?? '', address = ip.includes(':') ? four(ip) : ip, day = Math.floor(t / DAY); sql.exec('DELETE FROM news WHERE day < ?', day);
+        if ((sql.exec<{ many: number }>('SELECT many FROM news WHERE address = ?', address).toArray()[0]?.many ?? 0) >= NEW || sql.exec<{ n: number }>('SELECT COALESCE(MAX(rowid), 0) AS n FROM campaigns').one().n >= ALL) return no(429);
+        sql.exec('INSERT INTO news (address, day, many) VALUES (?, ?, 1) ON CONFLICT (address) DO UPDATE SET many = many + 1', address, day);
+      }
+      this.saves.set(name, t); sql.exec('INSERT INTO campaigns (world, key, rev, copy) VALUES (?, ?, ?, ?) ON CONFLICT (world, key) DO UPDATE SET rev = excluded.rev, copy = excluded.copy', world, key, rev + 1, b.slice(FRONT, end)); return answer(1, rev + 1, NONE);
+    }
+    return b[0] === LOAD || b[0] === SAVE ? answer(0, had?.rev ?? 0, had ? new Uint8Array(had.copy) : NONE) : no(400);
+  }
+
   /** Whoever asks too much is not answered. */
   may(ws: WebSocket) {
     const t = Date.now() / 1000, a = this.asks.get(ws) ?? { left: BURST, at: t }; a.left = Math.min(BURST, a.left + (t - a.at) / PAUSE); a.at = t; this.asks.set(ws, a);
@@ -157,10 +188,12 @@ export class World extends DurableObject<Env> {
 }
 
 export default {
-  fetch(request: Request, env: Env) {
-    const world = /^\/(live|\d{1,6})$/.exec(new URL(request.url).pathname)?.[1];
-    if (!world || request.headers.get('Upgrade') !== 'websocket') return new Response('Claws of Blood', { status: world ? 426 : 404 });
-    if (!env.ORIGINS.split(' ').includes(request.headers.get('Origin') ?? '')) return new Response('Not from here', { status: 403 });
-    return env.WORLD.get(env.WORLD.idFromName(world)).fetch(request);
+  async fetch(request: Request, env: Env) {
+    const [, world, campaign] = /^\/(live|\d{1,6})(\/campaign)?$/.exec(new URL(request.url).pathname) ?? [], origin = request.headers.get('Origin') ?? '';
+    if (!world || (campaign ? request.method !== 'POST' : request.headers.get('Upgrade') !== 'websocket')) return new Response('Claws of Blood', { status: world ? 426 : 404 });
+    if (!env.ORIGINS.split(' ').includes(origin)) return new Response('Not from here', { status: 403 });
+    // All campaigns lie in one place, so that there is one limit for all of them.
+    const answer = await env.WORLD.get(env.WORLD.idFromName(campaign ? 'campaigns' : world)).fetch(request); if (!campaign) return answer;
+    return new Response(answer.body, { status: answer.status, headers: { 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } });
   },
 };

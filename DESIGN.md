@@ -331,8 +331,8 @@ How it is built, what it prevents and what not: `docs/together.md`.
 
 ### What Korbi's rules lead to
 
-- **What you win online while nobody else is there is lost when you close the page.** Nobody has signed it. Offline progress stays on your device.
-- **Offline progress stays on the device it was made on.** The twelve words do not bring it along.
+- **What you win online while nobody else is there is lost when you close the page.** Nobody has signed it.
+- **The campaign is shared across your devices** (Korbi, 2 January 2027). The twelve words bring it along. If it went on on two devices at once, you choose which one is kept.
 - **"Only connect when close" cannot hold for saved progress.** If only neighbours held your copies, walking away from them would strand your progress. So each player also has two connections to distant players.
 - **Without your twelve words, losing your browser data loses your character.** Nobody can reset them, and whoever knows them can play as you.
 - **The world can split.** Two groups that cannot reach each other would each believe they are the only world. When they meet, the older world decides who holds each legendary, and each player keeps their own record. The land is the same in both.

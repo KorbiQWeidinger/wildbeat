@@ -25,6 +25,7 @@ Players see each other fly in Voltwood, fight each other, and keep each other's 
 | Name and level, metres to the closest | `net/tag.blood` |
 | Who keeps whose progress, and how it is found again | `net/keep.blood` |
 | The helper that is always online, and how the page talks to it | `helper/worker.ts`, `play/helper.ts` |
+| The campaign on several devices | `play/campaign.ts` |
 | The others' flight, steps, form, health and level, packed into 16 bytes and smoothed | `play/others.blood`, drawn by `play/flock.ts` |
 | What players do to each other | `play/rivals.blood`; the messages are carried by `net/deed.blood` and `play/duels.ts` |
 | Who leaves a fight: pledges, the computer in his place, how it ended | `play/pledge.ts`, `play/duels.ts`, `Flock.haunt` in `play/wild.blood`, `net/end.blood` |
@@ -71,6 +72,16 @@ What is not solved:
 - If everybody who knew the result has gone before he is back, it is lost.
 - A changed page can ignore hits, or claim that somebody who fought it has left and lost. For the latter it needs a fresh pledge of his.
 
+## The campaign on several devices
+
+Korbi, 2 January 2027: "campaign progress is also stored and somehow shared across devices". It belongs to the account, so the twelve words bring it along (`play/campaign.ts`).
+
+- **The device plays, the helper keeps a copy.** The campaign needs no connection. The copy is sealed with a key made from the bits of the twelve words, so the helper can't read it, and signed by the account, so nobody else can replace it. No other player is contacted. The campaign asks the helper without the yes that multiplayer needs: only our own helper sees the internet address, as our website does.
+- **When:** the page asks when it opens and when it is seen again. It stores a minute after something has changed, when it is hidden, and on the way back to the title. While nothing has happened in a campaign, nothing is stored.
+- **Every copy has a number**, and whoever stores says on which one he builds, so no device writes over what another has done. A device with nothing new takes the newer copy by itself. If the campaign went on on both, the player chooses at the title, never in the middle of the game. Two windows of one browser share what is on the device: the one where he plays last goes on, the other one goes back to the title.
+- **Logging out takes the campaign off the device**, after it has been stored. If it can't be stored, he is asked whether he wants to leave all the same. Whoever logs in on a device whose own words he was never asked to keep takes its campaign along.
+- It is as easy to change as before: it counts for nobody else.
+
 ## Loading the page again
 
 - **A refresh leads back into the running game**: same side, creature, place, health and stamina, without the title. The window remembers that until it is closed (`play/left.ts`), also what others have not signed yet. A window opened anew begins with the title.
@@ -83,7 +94,7 @@ What is not solved:
 Korbi, 30 December 2026: a code of twelve words, one account on several devices but never logged in twice, progress held by the other players, kept on the own device as well only if cheating stays hard: "let us say make it hard to cheat". And: "The offline state and progress is independent and isolated from the online state and levels".
 
 - **Offline and online are two separate states** (`Collection.online` in `play/collection.ts`): the creatures, each species with its level and points, and the lives. Nothing goes from one to the other. Players know the offline one as **Campaign** (Korbi, 2 January 2027; the campaign itself comes later). Which one counts follows from the choice on the title, not from whether the connection works at the moment. "Leave campaign" and "Leave multiplayer" in the settings lead back there. Both begin with the same first creature. Everything below is about the online one.
-- **Offline** is written down on this device only (`wildbeat.offline`), at every change. Nobody checks it, so it can be edited, and it never counts online. The twelve words don't bring it to another device.
+- **Offline** is written down on this device (`wildbeat.offline`), at every change, and its copy goes to the player's other devices, see [The campaign on several devices](#the-campaign-on-several-devices). Nobody checks it, so it can be edited, and it never counts online.
 
 - **The key** is made on the first visit from 128 random bits. The twelve words in the profile are those bits (BIP 39). Whoever has the words is that player; nobody can give them back.
 - **Asked on the first visit** (Korbi, 30 December 2026: "Users should be asked to store their twelve words on first visit and to share one account across devices and browsers"). Whoever goes online for the first time sees his words before the game begins, and can type in those he already has (`Account` in `play/together.ts`). Offline needs no account. Safari deletes what a page has stored after seven days without a visit, unless the game is on the Home Screen, so on an iPhone the words are what brings an account back.
@@ -108,6 +119,7 @@ Korbi, 30 December 2026: "one small helper", on Cloudflare, and "can we not only
 - **It knows where an account came in last** and tells the older window at once.
 - **It signs new stones** while fewer than 5 players are online (`FEW` in `play/chain.ts`), or when nobody else has signed for 20 seconds. It then gets the finished stone at most once a minute, otherwise every ten minutes, and when the player leaves.
 - It asks `fair` like every player does (`helper/rules.blood`), and always from the newest stone it knows itself. So two accounts of one person can't sign something for each other that it then keeps. It only judges pages with the `RULES` it was built with: **raise `RULES` in `play/kept.blood` and put the helper online again whenever `fair`, `starts`, the note or the numbers of levels and experience change.** A new `VERSION` alone doesn't touch it, and neither does another species in the game: it accepts all that will ever be.
+- **It keeps the sealed copy of every campaign**, at most 32 KB each, and can't read it. One address brings at most 30 new ones a day, and at most 100,000 are kept in all, so that it stays free.
 - An account proves itself by signing a random number. The twelve words and the key never leave the device. The helper does get the lasting key's public half and the progress; the public services never do.
 - `helper/build.sh` gathers it in `build/helper/`, where `wrangler dev` runs it on your own computer. `?helper=8787` in the address of the game uses it at that port.
 

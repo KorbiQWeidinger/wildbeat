@@ -35,6 +35,11 @@ const Player = (() => {
     become(bits: Uint8Array) { Saved.set(KEEP, text(bits)); },
     /** The public key, 32 bytes, or null in a browser that is too old for it. */
     async open() { return (await keys())?.open ?? null; },
+    /** A key of his own that nobody else can have, to seal something with. */
+    async seal(what: string) {
+      const base = await crypto.subtle.importKey('raw', had ??= bits(), 'HKDF', false, ['deriveKey']);
+      return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode(`wildbeat ${what}`) }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    },
     async sign(what: Uint8Array<ArrayBuffer>) { const k = await keys(); return k && new Uint8Array(await crypto.subtle.sign(ED, k.secret, what)); },
     async signed(open: Uint8Array<ArrayBuffer>, what: Uint8Array<ArrayBuffer>, by: Uint8Array<ArrayBuffer>) {
       try { return await crypto.subtle.verify(ED, await crypto.subtle.importKey('raw', open, ED, false, ['verify']), by, what); } catch { return false; }

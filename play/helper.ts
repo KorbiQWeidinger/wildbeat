@@ -29,6 +29,8 @@ const Helper = (() => {
   setInterval(() => { if (holds && now() - given > (needed ? OFTEN : SELDOM)) give(); }, 5000);
   return {
     at,
+    /** Where the campaign is kept, see campaign.ts. */
+    campaign: at && `${at.replace(/^ws/, 'http')}/campaign`,
     /** It has let him in. */
     get up() { return up; },
     begin() { on = true; turn = 0; wait = 2000; open(); },
